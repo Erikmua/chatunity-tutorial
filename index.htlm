@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Terminal by Elking (Pro)</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;700&display=swap');
+
+        :root {
+            --bg-color: #000;
+            --term-color: #00ff41;
+            --prompt-color: #00bfff;
+            --error-color: #ff4444;
+            --font-size: 14px; /* Dimensione base modificabile */
+        }
+
+        body {
+            margin: 0;
+            background-color: var(--bg-color);
+            background-image: url('https://images.unsplash.com/photo-1534796636912-3b95b3ab5986?q=80&w=2072&auto=format&fit=crop'); /* Spazio profondo */
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed;
+            color: var(--term-color);
+            font-family: 'Fira Code', monospace;
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Effetto sfocato scuro dietro al terminale */
+        #terminal-wrapper {
+            flex: 1;
+            background: rgba(10, 10, 15, 0.90); /* Più scuro per leggere meglio */
+            padding: 10px;
+            overflow-y: auto;
+            position: relative;
+            font-size: var(--font-size);
+            box-shadow: inset 0 0 50px rgba(0,0,0,0.8);
+        }
+
+        /* ASCII ART FIX: Usa pre per mantenere la forma e scala font se necessario */
+        .ascii-art {
+            color: #bd00ff; /* Viola Quasar */
+            font-weight: bold;
+            line-height: 1.1;
+            white-space: pre; /* Fondamentale per non rompere i blocchi */
+            overflow-x: hidden;
+            font-size: calc(var(--font-size) * 0.8); /* Leggermente più piccolo del testo normale */
+            margin-bottom: 15px;
+        }
+
+        .output-line {
+            margin-bottom: 4px;
+            word-wrap: break-word;
+        }
+
+        .prompt-line {
+            display: flex;
+            align-items: center;
+            margin-top: 5px;
+        }
+
+        .prompt-text {
+            color: var(--prompt-color);
+            margin-right: 8px;
+            font-weight: bold;
+            white-space: nowrap;
+        }
+
+        input[type="text"] {
+            background: transparent;
+            border: none;
+            color: var(--term-color);
+            font-family: 'Fira Code', monospace;
+            font-size: var(--font-size);
+            flex-grow: 1;
+            outline: none;
+        }
+
+        /* --- TOOLBAR TIPO TERMUX (Extra Keys) --- */
+        #extra-keys {
+            background: #212121;
+            display: flex;
+            overflow-x: auto;
+            padding: 5px 0;
+            border-top: 1px solid #444;
+            flex-shrink: 0;
+        }
+
+        .key-btn {
+            background: #424242;
+            color: #fff;
+            border: none;
+            padding: 8px 15px;
+            margin: 0 4px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-weight: bold;
+            cursor: pointer;
+            min-width: 40px;
+            user-select: none;
+        }
+        .key-btn:active { background: #616161; }
+
+        /* Colori System */
+        .loading-bar { color: #fff; }
+        .success { color: #0f0; }
+        .info { color: #0ff; }
+        .warn { color: #ffcc00; }
+        .err { color: #ff3333; }
+
+        /* Nascondi input file */
+        #bg-input { display: none; }
+    </style>
+</head>
+<body>
+
+    <input type="file" id="bg-input" accept="image/*">
+
+    <div id="terminal-wrapper" onclick="focusInput()">
+        <div id="output"></div>
+        <div class="prompt-line" id="input-line">
+            <span class="prompt-text">┌──(elking㉿space)<br>└─$</span>
+            <input type="text" id="cmd" autocomplete="off" autofocus>
+        </div>
+    </div>
+
+    <div id="extra-keys">
+        <button class="key-btn" onclick="insertText('ESC')">ESC</button>
+        <button class="key-btn" onclick="insertText('/')">/</button>
+        <button class="key-btn" onclick="insertText('-')">-</button>
+        <button class="key-btn" onclick="insertText('HOME')">HOME</button>
+        <button class="key-btn" onclick="insertText('UP')">⬆</button>
+        <button class="key-btn" onclick="insertText('END')">END</button>
+        <button class="key-btn" style="color: cyan;" onclick="changeZoom(-1)">ZOOM -</button>
+        <button class="key-btn" style="color: cyan;" onclick="changeZoom(1)">ZOOM +</button>
+    </div>
+
+    <script>
+        // --- CONFIGURAZIONE ---
+        const output = document.getElementById('output');
+        const cmdInput = document.getElementById('cmd');
+        const bgInput = document.getElementById('bg-input');
+        const terminalWrapper = document.getElementById('terminal-wrapper');
+        const root = document.documentElement;
+
+        // Stato del sistema simulato
+        let fontSize = 14;
+        let storagePermission = false;
+        
+        // Pacchetti installati (inizialmente vuoto)
+        let installedPackages = {
+            'core': true, // Pacchetti base
+        };
+
+        // ASCII ART FIXATA (Blocchi solidi)
+        const logo = `
+<div class="ascii-art">
+███████╗██╗     ██╗  ██╗██╗███╗   ██╗ ██████╗ 
+██╔════╝██║     ██║ ██╔╝██║████╗  ██║██╔════╝ 
+█████╗  ██║     █████╔╝ ██║██╔██╗ ██║██║  ███╗
+██╔══╝  ██║     ██╔═██╗ ██║██║╚██╗██║██║   ██║
+███████╗███████╗██║  ██╗██║██║ ╚████║╚██████╔╝
+╚══════╝╚══════╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝ ╚═════╝ 
+</div>`;
+
+        // Messaggio iniziale
+        printHTML(logo);
+        printHTML("<span class='info'>Welcome to Termux Elking Edition v3.0</span>");
+        printHTML("System status: <span class='success'>ONLINE</span>");
+        printHTML("Type <span class='warn'>help</span> for commands.");
+        printHTML("Run <span class='warn'>termux-setup-storage</span> to enable gallery access.");
+        
+        // Focus automatico
+        function focusInput() { cmdInput.focus(); }
+
+        // --- GESTIONE COMANDI ---
+        cmdInput.addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') {
+                const commandRaw = cmdInput.value;
+                const command = commandRaw.trim();
+                
+                if (command !== "") {
+                    // Stampa il comando digitato dall'utente
+                    printHTML(`<div class="prompt-text" style="margin-top:10px">┌──(elking㉿space)</div><div class="prompt-text">└─$ ${commandRaw}</div>`);
+                    processCommand(command);
+                }
+                
+                cmdInput.value = '';
+                scrollToBottom();
+            }
+        });
+
+        // --- LOGICA ZOOOM ---
+        function changeZoom(direction) {
+            fontSize += direction * 2;
+            if (fontSize < 8) fontSize = 8;
+            if (fontSize > 32) fontSize = 32;
+            root.style.setProperty('--font-size', fontSize + 'px');
+            scrollToBottom();
+        }
+
+        // --- CORE PROCESSOR ---
+        async function processCommand(cmdStr) {
+            const args = cmdStr.split(' ');
+            const cmd = args[0].toLowerCase();
+
+            switch (cmd) {
+                case 'help':
+                    printHTML(`
+<span class="info">COMMAND LIST:</span>
+ <span class="warn">termux-setup-storage</span> : Richiedi permessi memoria
+ <span class="warn">pkg install [nome]</span>   : Installa pacchetti (es. python, matrix, cmatrix)
+ <span class="warn">chbg</span>                   : Cambia sfondo (Richiede storage)
+ <span class="warn">clear</span>                  : Pulisce schermo
+ <span class="warn">neofetch</span>               : Info sistema
+ <span class="warn">matrix</span>                 : Effetto pioggia (Da installare)
+ <span class="warn">python</span>                 : Console Python (Da installare)
+`);
+                    break;
+
+                case 'clear':
+                    output.innerHTML = '';
+                    printHTML(logo); // Ripristina logo
+                    break;
+
+                case 'termux-setup-storage':
+                    printHTML("Requesting storage permissions...");
+                    setTimeout(() => {
+                        let granted = confirm("Allow Termux Elking to access photos, media, and files on your device?");
+                        if (granted) {
+                            storagePermission = true;
+                            printHTML("<span class='success'>Permission GRANTED. You can now use 'chbg'.</span>");
+                        } else {
+                            printHTML("<span class='err'>Permission DENIED.</span>");
+                        }
+                        scrollToBottom();
+                    }, 500);
+                    break;
+
+                case 'chbg':
+                    if (!storagePermission) {
+                        printHTML("<span class='err'>EACCES: Permission denied.</span>");
+                        printHTML("Run <span class='warn'>termux-setup-storage</span> first.");
+                    } else {
+                        bgInput.click();
+                    }
+                    break;
+
+                case 'pkg':
+                case 'apt':
+                    if (args[1] === 'install') {
+                        const pkgName = args[2];
+                        if (!pkgName) {
+                            printHTML("<span class='err'>E: Missing package name.</span>");
+                        } else if (installedPackages[pkgName]) {
+                            printHTML(`<span class='info'>${pkgName} is already installed.</span>`);
+                        } else {
+                            // SIMULAZIONE INSTALLAZIONE REALE
+                            await fakeInstall(pkgName);
+                        }
+                    } else {
+                        printHTML("Usage: pkg install <package_name>");
+                    }
+                    break;
+
+                case 'matrix':
+                case 'cmatrix':
+                    if (!installedPackages['matrix'] && !installedPackages['cmatrix']) {
+                        printHTML("<span class='err'>Command 'matrix' not found.</span>");
+                        printHTML("Install it using: <span class='warn'>pkg install matrix</span>");
+                    } else {
+                        startMatrixEffect();
+                    }
+                    break;
+
+                case 'python':
+                case 'python3':
+                    if (!installedPackages['python']) {
+                        printHTML("<span class='err'>Python not found.</span>");
+                        printHTML("Install it using: <span class='warn'>pkg install python</span>");
+                    } else {
+                        printHTML("Python 3.11.4 (main, Jun 7 2023) [GCC]");
+                        printHTML("Type 'exit()' to return.");
+                        // Qui potresti implementare una shell python finta, ma per ora basta questo
+                    }
+                    break;
+                
+                case 'neofetch':
+                    printHTML(`
+<span class="ascii-art" style="font-size: 10px; color: cyan;">
+       /\\
+      /  \\      OS: Elking Space OS
+     /    \\     Uptime: Infinite
+    /______\\    Shell: Bash
+   /|      |\\   Theme: Black Hole
+  / |______| \\  CPU: Quasar Core
+</span>`);
+                    break;
+
+                default:
+                    printHTML(`<span class="err">No command '${cmd}' found.</span>`);
+            }
+        }
+
+        // --- FUNZIONE INSTALLAZIONE FINTA ---
+        async function fakeInstall(pkgName) {
+            // Disabilita input durante installazione
+            cmdInput.disabled = true;
+            
+            printHTML(`Checking dependencies for ${pkgName}...`);
+            await delay(800);
+            printHTML(`Downloading ${pkgName} (stable)...`);
+            
+            // Barra di progresso
+            let progressDiv = document.createElement('div');
+            progressDiv.className = 'output-line';
+            output.appendChild(progressDiv);
+            
+            for(let i=0; i<=20; i++) {
+                let hashes = "#".repeat(i);
+                let dots = ".".repeat(20-i);
+                progressDiv.innerText = `Get:1 ${pkgName} [${hashes}${dots}] ${(i*5)}%`;
+                await delay(100); // Velocità download
+            }
+            
+            printHTML("Unpacking objects...");
+            await delay(600);
+            printHTML("Setting up configuration...");
+            await delay(600);
+            
+            installedPackages[pkgName] = true;
+            printHTML(`<span class='success'>${pkgName} installed successfully.</span>`);
+            
+            cmdInput.disabled = false;
+            cmdInput.focus();
+            scrollToBottom();
+        }
+
+        function delay(ms) { return new Promise(res => setTimeout(res, ms)); }
+
+        function printHTML(html) {
+            const div = document.createElement('div');
+            div.className = 'output-line';
+            div.innerHTML = html;
+            output.appendChild(div);
+            scrollToBottom();
+        }
+
+        function scrollToBottom() {
+            terminalWrapper.scrollTop = terminalWrapper.scrollHeight;
+        }
+
+        function insertText(txt) {
+            // Se sono i pulsanti delle frecce o home (simulati)
+            if(txt === 'UP') {
+                // Qui potresti implementare la history dei comandi
+                return;
+            }
+            cmdInput.value += txt;
+            cmdInput.focus();
+        }
+
+        // Effetto Matrix semplificato per non crashare il browser
+        function startMatrixEffect() {
+            output.innerHTML = "";
+            const interval = setInterval(() => {
+                const chars = "0101010234589ABCDEF";
+                let line = "";
+                for(let i=0; i<40; i++) {
+                    line += `<span style="color: #0f0; opacity: ${Math.random()}">${chars[Math.floor(Math.random()*chars.length)]} </span>`;
+                }
+                let div = document.createElement('div');
+                div.innerHTML = line;
+                output.appendChild(div);
+                window.scrollTo(0, document.body.scrollHeight);
+                terminalWrapper.scrollTop = terminalWrapper.scrollHeight;
+                
+                // Ferma dopo 5 secondi o con click (qui lo fermiamo a tempo per demo)
+            }, 100);
+            
+            // Stop automatico
+            setTimeout(() => {
+                clearInterval(interval);
+                output.innerHTML = "";
+                printHTML("<span class='info'>Matrix simulation ended.</span>");
+                printHTML(logo);
+            }, 5000);
+        }
+
+        // Gestione cambio sfondo
+        bgInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    document.body.style.backgroundImage = `url('${event.target.result}')`;
+                    printHTML("<span class='success'>Background updated.</span>");
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+
+    </script>
+</body>
+</html>
+  
